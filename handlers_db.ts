@@ -10,6 +10,9 @@ import {
   MIGRATION_JOBS_DB,
   REF_MAP_DB,
   AUDIT_CHECKPOINTS_DB,
+  IDEMPOTENCY_KEYS_DB,
+  TOPIC_ID_MAP_DB,
+  normalizeChatId,
   RESOLVED_ENTITY_CACHE,
   DB_INITIALIZED,
   setDbInitialized,
@@ -107,7 +110,7 @@ export async function handleDbTool(
     }
 
     case "check_duplicate": {
-      const srcChannel = String(args.source_channel_id || "");
+      const srcChannel = normalizeChatId(args.source_channel_id);
       const srcMsgId = String(args.source_message_id || "");
       const contentHash = String(args.content_hash || "");
       const compositeKey = `${srcChannel}:${srcMsgId}`;
@@ -134,7 +137,7 @@ export async function handleDbTool(
     }
 
     case "record_message_status": {
-      const srcChannel = String(args.source_channel_id || "");
+      const srcChannel = normalizeChatId(args.source_channel_id);
       const srcMsgId = Number(args.source_message_id || 0);
       const contentHash = String(args.content_hash || "");
       const status = String(args.status || "COMPLETED");
@@ -224,7 +227,7 @@ export async function handleDbTool(
 
     case "record_topic_binding": {
       const normSeries = normalizeForumTitle(args.series_name);
-      const chatId = String(args.chat_id || "");
+      const chatId = normalizeChatId(args.chat_id);
       const topicId = Number(args.topic_id);
       const existing =
         TOPIC_BINDINGS_DB.get(`${chatId}::${normSeries}`) ||
@@ -399,6 +402,80 @@ export async function handleDbTool(
       }
 
       return successResult({ status: "SUCCESS", rows: [] });
+    }
+
+
+    case "claim_idempotency_key": {
+      const chatId = normalizeChatId(args.chat_id);
+      const topicId = String(args.topic_id || "").trim();
+      const operation = String(args.operation || "").trim();
+      const key = `idem:${chatId}:${topicId}:${operation}`;
+      let existing = IDEMPOTENCY_KEYS_DB.get(key) || (await persistKvGet(key));
+      if (existing) {
+        IDEMPOTENCY_KEYS_DB.set(key, existing);
+        return successResult({ claimed: false, already_exists: true, record: existing });
+      }
+      const record = {
+        chat_id: chatId,
+        topic_id: topicId,
+        operation,
+        status: String(args.status || "IN_PROGRESS"),
+        result_json: args.result_json || null,
+        updated_at: new Date().toISOString(),
+      };
+      IDEMPOTENCY_KEYS_DB.set(key, record);
+      await persistKvSet(key, record);
+      return successResult({ claimed: true, already_exists: false, record });
+    }
+
+    case "complete_idempotency_key": {
+      const chatId = normalizeChatId(args.chat_id);
+      const topicId = String(args.topic_id || "").trim();
+      const operation = String(args.operation || "").trim();
+      const key = `idem:${chatId}:${topicId}:${operation}`;
+      const record = {
+        chat_id: chatId,
+        topic_id: topicId,
+        operation,
+        status: String(args.status || "COMPLETED"),
+        result_json: args.result_json || null,
+        updated_at: new Date().toISOString(),
+      };
+      IDEMPOTENCY_KEYS_DB.set(key, record);
+      await persistKvSet(key, record);
+      return successResult({ ok: true, record });
+    }
+
+    case "save_id_map_checkpoint": {
+      const sChat = normalizeChatId(args.source_chat_id);
+      const sTopic = String(args.source_topic_id || "").trim();
+      const tChat = normalizeChatId(args.target_chat_id);
+      const tTopic = String(args.target_topic_id || "").trim();
+      const key = `idmap:${sChat}:${sTopic}:${tChat}`;
+      const existing = TOPIC_ID_MAP_DB.get(key) || (await persistKvGet(key)) || { old_to_new_ids: {}, last_old_message_id: 0 };
+      const mappings = Array.isArray(args.mappings) ? args.mappings : [];
+      for (const m of mappings) {
+        const oldId = Number(m.old_message_id ?? m.source_id);
+        const newId = Number(m.new_message_id ?? m.target_id);
+        if (oldId && newId) {
+          existing.old_to_new_ids[String(oldId)] = newId;
+          if (oldId > (existing.last_old_message_id || 0)) existing.last_old_message_id = oldId;
+        }
+      }
+      existing.target_topic_id = tTopic;
+      existing.mapped_count = Object.keys(existing.old_to_new_ids).length;
+      TOPIC_ID_MAP_DB.set(key, existing);
+      await persistKvSet(key, existing);
+      return successResult({ ok: true, saved: mappings.length, ...existing });
+    }
+
+    case "get_id_map_checkpoint": {
+      const sChat = normalizeChatId(args.source_chat_id);
+      const sTopic = String(args.source_topic_id || "").trim();
+      const tChat = normalizeChatId(args.target_chat_id);
+      const key = `idmap:${sChat}:${sTopic}:${tChat}`;
+      const existing = TOPIC_ID_MAP_DB.get(key) || (await persistKvGet(key)) || { old_to_new_ids: {}, last_old_message_id: 0, mapped_count: 0 };
+      return successResult({ source_chat_id: sChat, source_topic_id: sTopic, target_chat_id: tChat, ...existing });
     }
 
     case "db_parity_check": {

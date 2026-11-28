@@ -7,6 +7,62 @@ export const TOPIC_BINDINGS_DB = new Map<string, any>();
 export const MIGRATION_JOBS_DB = new Map<string, any>();
 export const REF_MAP_DB = new Map<string, any[]>();
 export const AUDIT_CHECKPOINTS_DB = new Map<string, any>();
+export const IDEMPOTENCY_KEYS_DB = new Map<string, any>();
+export const TOPIC_ID_MAP_DB = new Map<string, any>();
+
+export function normalizeChatId(chatId: string | number | null | undefined): string {
+  if (chatId === null || chatId === undefined) return "";
+  const s = String(chatId).trim();
+  if (!s || s.toLowerCase() === "none" || s.toLowerCase() === "null") return "";
+  if (s.startsWith("@") || s.startsWith("-100") || s.startsWith("-")) return s;
+  if (/^\d+$/.test(s)) return `-100${s}`;
+  return s;
+}
+
+export const RATE_LIMIT_STATE: {
+  cooldownUntilMs: number;
+  lastEvent: string | null;
+  lastWaitSeconds: number;
+  floodWaitCount: number;
+  genErrCount: number;
+  consecutiveErrors: number;
+  lastUpdated: string | null;
+} = {
+  cooldownUntilMs: 0,
+  lastEvent: null,
+  lastWaitSeconds: 0,
+  floodWaitCount: 0,
+  genErrCount: 0,
+  consecutiveErrors: 0,
+  lastUpdated: null,
+};
+
+export function recordRateLimitEvent(eventType: string, waitSeconds: number): void {
+  const now = Date.now();
+  const waitVal = Math.max(0, Number(waitSeconds || 0));
+  RATE_LIMIT_STATE.cooldownUntilMs = Math.max(RATE_LIMIT_STATE.cooldownUntilMs, now + waitVal * 1000);
+  RATE_LIMIT_STATE.lastEvent = eventType;
+  RATE_LIMIT_STATE.lastWaitSeconds = Number(waitVal.toFixed(2));
+  RATE_LIMIT_STATE.consecutiveErrors += 1;
+  RATE_LIMIT_STATE.lastUpdated = new Date(now).toISOString();
+  if (eventType.toUpperCase().includes("FLOOD")) RATE_LIMIT_STATE.floodWaitCount += 1;
+  if (eventType.toUpperCase().includes("GEN")) RATE_LIMIT_STATE.genErrCount += 1;
+}
+
+export function getRateLimitSnapshot() {
+  const rem = Math.max(0, Number(((RATE_LIMIT_STATE.cooldownUntilMs - Date.now()) / 1000).toFixed(2)));
+  return {
+    status: rem > 0 ? "COOLDOWN" : "READY",
+    is_cooling_down: rem > 0,
+    remaining_cooldown_seconds: rem,
+    total_flood_waits: RATE_LIMIT_STATE.floodWaitCount,
+    total_gen_errs: RATE_LIMIT_STATE.genErrCount,
+    consecutive_errors: RATE_LIMIT_STATE.consecutiveErrors,
+    last_event: RATE_LIMIT_STATE.lastEvent,
+    recommended_delay_seconds: rem > 0 ? Number((rem + 0.5).toFixed(2)) : 0.5,
+  };
+}
+
 export let DB_INITIALIZED = true;
 
 // Active Cloudflare KV Namespace reference (if bound in environment)
@@ -70,18 +126,29 @@ export async function withSmartRetry<T>(
   let attempt = 0;
   while (true) {
     try {
-      return await fn();
+      const res = await fn();
+      RATE_LIMIT_STATE.consecutiveErrors = 0;
+      return res;
     } catch (err: any) {
       attempt++;
       const msg = String(err?.errorMessage || err?.message || "");
-      const isFlood = Boolean(err?.seconds || msg.includes("FLOOD_WAIT") || err?.name === "FloodWaitError");
-      const waitSecs = Number(err?.seconds || msg.match(/\d+/)?.[0] || 0);
+      const upper = msg.toUpperCase();
+      const isFlood = Boolean(err?.seconds || upper.includes("FLOOD_WAIT") || err?.name === "FloodWaitError");
+      const isGenErr = upper.includes("GEN-ERR") || upper.includes("GENERAL_ERROR") || upper.includes("TIMEDOUT") || upper.includes("TIMEOUT");
+      const explicitWait = Number(err?.seconds || msg.match(/\d+/)?.[0] || 0);
+      const backoffSecs = isFlood && explicitWait > 0 ? explicitWait : Math.min(2 ** (attempt - 1), maxWaitSecs);
+      const jitterMs = Math.floor(Math.random() * 400);
 
-      if (isFlood && waitSecs > 0 && waitSecs <= maxWaitSecs && attempt <= maxRetries) {
-        const sleepMs = waitSecs * 1000 + 500;
-        console.warn(`[SmartRetry] ${opName}: FloodWait of ${waitSecs}s received. Auto-sleeping ${sleepMs}ms (attempt ${attempt}/${maxRetries})...`);
+      if ((isFlood || isGenErr) && backoffSecs <= maxWaitSecs && attempt <= maxRetries) {
+        const eventType = isFlood ? "FLOOD_WAIT" : "GEN_ERR";
+        recordRateLimitEvent(eventType, backoffSecs + jitterMs / 1000);
+        const sleepMs = backoffSecs * 1000 + jitterMs + 250;
+        console.warn(`[SmartRetry] ${opName}: ${eventType} (${backoffSecs}s). Sleeping ${sleepMs}ms (attempt ${attempt}/${maxRetries})...`);
         await new Promise((r) => setTimeout(r, sleepMs));
         continue;
+      }
+      if (isFlood || isGenErr) {
+        recordRateLimitEvent(isFlood ? "FLOOD_WAIT" : "GEN_ERR", explicitWait || backoffSecs);
       }
       throw err;
     }

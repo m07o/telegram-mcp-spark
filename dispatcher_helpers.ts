@@ -309,20 +309,49 @@ export async function fetchTopicMessagesChronological(
   client: TelegramClient,
   entity: any,
   topicId: number,
-  maxMessages: number = 200
+  maxMessages: number = 0
 ): Promise<any[]> {
-  const limit = maxMessages > 0 ? Math.min(maxMessages, 500) : 200;
-  const msgs = await withSmartRetry(
-    () =>
-      client.getMessages(entity, {
-        replyTo: Number(topicId),
-        limit,
-      }),
-    2,
-    6,
-    "getTopicMessages"
-  );
-  return [...msgs].filter((m: any) => m && m.id !== Number(topicId)).reverse();
+  const unlimited = !maxMessages || maxMessages <= 0;
+  const batchSize = 100;
+  const collected: any[] = [];
+  const seenIds = new Set<number>();
+  let offsetId = 0;
+
+  while (true) {
+    const remaining = unlimited ? batchSize : Math.min(batchSize, maxMessages - collected.length);
+    if (remaining <= 0) break;
+
+    const batch: any[] = await withSmartRetry(
+      () =>
+        client.getMessages(entity, {
+          replyTo: Number(topicId),
+          limit: remaining,
+          ...(offsetId > 0 ? { offsetId } : {}),
+        }),
+      2,
+      6,
+      "getTopicMessages"
+    );
+
+    const rawCount = batch.length;
+    if (rawCount === 0) break;
+
+    let minRawId = Number(batch[0].id);
+    for (const m of batch) {
+      const mid = Number(m?.id || 0);
+      if (mid > 0 && mid < minRawId) minRawId = mid;
+      if (m && mid !== Number(topicId) && !m.action && !seenIds.has(mid)) {
+        seenIds.add(mid);
+        collected.push(m);
+      }
+    }
+
+    if (minRawId === offsetId || rawCount < remaining) break;
+    offsetId = minRawId;
+    if (!unlimited && collected.length >= maxMessages) break;
+  }
+
+  return collected.sort((a: any, b: any) => Number(a.id) - Number(b.id));
 }
 
 export function formatTelegramError(err: any, context?: string): string {

@@ -177,7 +177,7 @@ export async function handleMigrationTool(
       const episodes: number[] = [];
       for (const m of nonNoise) {
         const info = extractEpisodeInfo(String(m.message || ""));
-        if (info?.episode !== undefined) episodes.push(info.episode);
+        if (info?.episode !== undefined) episodes.push(info.season * 1000 + info.episode);
       }
       let inversions = 0;
       for (let i = 0; i < episodes.length - 1; i++) {

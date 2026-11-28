@@ -8,6 +8,7 @@ import {
   getMessageFingerprint,
   fetchAllForumTopics,
   fetchTopicMessagesChronological,
+  getRateLimitSnapshot,
   resolveEntity,
   resolveInputChannel,
   formatTelegramError,
@@ -136,6 +137,71 @@ export async function handleMigrationTool(
         verified: verify,
         errors: errors.slice(0, 20),
       });
+    }
+
+
+    case "get_topic_media_manifest": {
+      const entity = await resolveEntity(client, args.chat_id);
+      const topicId = Number(args.topic_id);
+      const limit = Number(args.limit || 200);
+      const msgs = await fetchTopicMessagesChronological(client, entity, topicId, limit);
+      const items = msgs
+        .filter((m: any) => args.include_noise || !isNoiseMessage(m))
+        .map((m: any) => {
+          const doc = m?.media?.document || m?.document;
+          const attrs = Array.isArray(doc?.attributes) ? doc.attributes : [];
+          let filename = "";
+          let duration: number | null = null;
+          for (const a of attrs) {
+            if (a?.fileName) filename = String(a.fileName);
+            if (a?.duration !== undefined && a?.duration !== null) duration = Number(a.duration);
+          }
+          return {
+            message_id: Number(m.id),
+            filename,
+            caption: String(m.message || ""),
+            size: Number(doc?.size || 0),
+            duration,
+            doc_id: doc?.id ? String(doc.id) : null,
+          };
+        });
+      return successResult({ status: "SUCCESS", chat_id: String(args.chat_id), topic_id: topicId, count: items.length, items });
+    }
+
+    case "verify_rebuild_gate": {
+      const entity = await resolveEntity(client, args.chat_id);
+      const topicId = Number(args.topic_id);
+      const maxInversions = Number(args.max_inversions ?? 0);
+      const msgs = await fetchTopicMessagesChronological(client, entity, topicId, 2000);
+      const nonNoise = msgs.filter((m: any) => !isNoiseMessage(m));
+      const episodes: number[] = [];
+      for (const m of nonNoise) {
+        const info = extractEpisodeInfo(String(m.message || ""));
+        if (info?.episode !== undefined) episodes.push(info.episode);
+      }
+      let inversions = 0;
+      for (let i = 0; i < episodes.length - 1; i++) {
+        if (episodes[i] > episodes[i + 1]) inversions++;
+      }
+      const blockers: string[] = [];
+      if (inversions > maxInversions) blockers.push(`inversions=${inversions} > max_inversions=${maxInversions}`);
+      if (args.expected_count !== undefined && args.expected_count !== null && nonNoise.length !== Number(args.expected_count)) {
+        blockers.push(`total_messages=${nonNoise.length} != expected_count=${args.expected_count}`);
+      }
+      const passed = blockers.length === 0;
+      return successResult({
+        status: passed ? "PASS" : "FAIL",
+        passed,
+        chat_id: String(args.chat_id),
+        topic_id: topicId,
+        inversions,
+        total_messages: nonNoise.length,
+        blockers,
+      });
+    }
+
+    case "get_rate_limit_status": {
+      return successResult(getRateLimitSnapshot());
     }
 
     case "compare_topics": {

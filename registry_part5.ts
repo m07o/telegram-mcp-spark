@@ -601,4 +601,94 @@ export const REGISTRY_PART_5: McpToolDefinition[] = [
       title: "audit_topic_sequenceArguments",
     },
   },
+
+  {
+    name: "get_topic_media_manifest",
+    description: "Return message_id, filename, caption, size, duration, doc_id for a topic without downloading media.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        chat_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        topic_id: { type: "integer" },
+        limit: { type: "integer", default: 200 },
+        include_noise: { type: "boolean", default: false },
+      },
+      required: ["chat_id", "topic_id"],
+    },
+  },
+  {
+    name: "verify_rebuild_gate",
+    description: "Lightweight post-rebuild verification gate checking episode order, inversions, and expected count.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        chat_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        topic_id: { type: "integer" },
+        expected_count: { type: "integer" },
+        max_inversions: { type: "integer", default: 0 },
+      },
+      required: ["chat_id", "topic_id"],
+    },
+  },
+  {
+    name: "get_rate_limit_status",
+    description: "Return remaining FloodWait/GEN-ERR cooldown seconds and quota health.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "claim_idempotency_key",
+    description: "Claim or inspect an idempotency key for (chat_id, topic_id, operation) with normalized chat_id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        chat_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        topic_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        operation: { type: "string" },
+        status: { type: "string", default: "IN_PROGRESS" },
+      },
+      required: ["chat_id", "topic_id", "operation"],
+    },
+  },
+  {
+    name: "complete_idempotency_key",
+    description: "Mark an idempotency key (chat_id, topic_id, operation) as COMPLETED or FAILED.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        chat_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        topic_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        operation: { type: "string" },
+        status: { type: "string", default: "COMPLETED" },
+      },
+      required: ["chat_id", "topic_id", "operation"],
+    },
+  },
+  {
+    name: "save_id_map_checkpoint",
+    description: "Save old_message_id -> new_message_id mappings so rebuilds resume without re-scanning.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source_chat_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        source_topic_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        target_chat_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        target_topic_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        mappings: { type: "array", items: { type: "object" } },
+      },
+      required: ["source_chat_id", "source_topic_id", "target_chat_id", "target_topic_id", "mappings"],
+    },
+  },
+  {
+    name: "get_id_map_checkpoint",
+    description: "Retrieve saved old->new message ID map and resume checkpoint for a topic pair.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source_chat_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        source_topic_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        target_chat_id: { anyOf: [{ type: "integer" }, { type: "string" }] },
+      },
+      required: ["source_chat_id", "source_topic_id", "target_chat_id"],
+    },
+  },
 ];

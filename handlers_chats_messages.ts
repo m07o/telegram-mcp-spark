@@ -245,6 +245,39 @@ export async function handleChatsMessagesTool(
       return successResult({ status: "copied", source_chat_id: fromChat, source_message_id: msgId, target_chat_id: toChat, new_message_id: sent?.id || null });
     }
 
+    case "edit_media":
+    case "replace_media": {
+      const peer = args.chat_id || args.peer;
+      const msgId = Number(args.message_id);
+      const fromMsgId = args.from_message_id ? Number(args.from_message_id) : null;
+      if (!peer || !msgId || !fromMsgId) {
+        return errorResult("chat_id, message_id, and from_message_id are required in Workers runtime.");
+      }
+      const targetEntity = await resolveEntity(client, peer);
+      const srcEntity = args.from_chat_id ? await resolveEntity(client, args.from_chat_id) : targetEntity;
+      const srcMsgs = await client.getMessages(srcEntity, { ids: [fromMsgId] });
+      const srcMsg = srcMsgs?.[0];
+      if (!srcMsg || !srcMsg.media) {
+        return errorResult(`Source message ${fromMsgId} has no media.`);
+      }
+      const editParams: any = { message: msgId, file: srcMsg.media };
+      if (args.caption !== undefined && args.caption !== null) {
+        editParams.text = String(args.caption);
+      }
+      await withSmartRetry(
+        () => client.editMessage(targetEntity, editParams),
+        3,
+        10,
+        `edit_media:${msgId}`
+      );
+      return successResult({
+        status: "MEDIA_REPLACED",
+        chat_id: peer,
+        message_id: msgId,
+        from_message_id: fromMsgId,
+      });
+    }
+
     case "copy_messages": {
       const fromChat = args.from_chat_id;
       const toChat = args.to_chat_id;

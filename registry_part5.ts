@@ -691,4 +691,35 @@ export const REGISTRY_PART_5: McpToolDefinition[] = [
       required: ["source_chat_id", "source_topic_id", "target_chat_id"],
     },
   },
+,
+  {
+    name: "edit_media",
+    description: "Replace the media in an existing message using another message's media (from_message_id).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        chat_id: { type: ["string", "number"] },
+        message_id: { type: "integer" },
+        from_chat_id: { type: ["string", "number"] },
+        from_message_id: { type: "integer" },
+        caption: { type: "string" }
+      },
+      required: ["chat_id", "message_id", "from_message_id"]
+    }
+  },
+  {
+    name: "replace_media",
+    description: "Alias for edit_media: replace the media in an existing message using from_message_id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        chat_id: { type: ["string", "number"] },
+        message_id: { type: "integer" },
+        from_chat_id: { type: ["string", "number"] },
+        from_message_id: { type: "integer" },
+        caption: { type: "string" }
+      },
+      required: ["chat_id", "message_id", "from_message_id"]
+    }
+  }
 ];

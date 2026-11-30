@@ -113,17 +113,19 @@ export async function handleDbTool(
       const srcChannel = normalizeChatId(args.source_channel_id);
       const srcMsgId = String(args.source_message_id || "");
       const contentHash = String(args.content_hash || "");
-      const compositeKey = `${srcChannel}:${srcMsgId}`;
+      const targetTopicId = args.target_topic_id ? String(args.target_topic_id) : "";
+      const hashKey = targetTopicId ? `${targetTopicId}:${contentHash}` : contentHash;
+      const compositeKey = targetTopicId ? `${srcChannel}:${srcMsgId}:${targetTopicId}` : `${srcChannel}:${srcMsgId}`;
 
-      let byHash = contentHash ? PROCESSED_MESSAGES_DB.get(contentHash) : null;
+      let byHash = contentHash ? PROCESSED_MESSAGES_DB.get(hashKey) : null;
       if (!byHash && contentHash) {
-        byHash = await persistKvGet(`msg_hash:${contentHash}`);
-        if (byHash) PROCESSED_MESSAGES_DB.set(contentHash, byHash);
+        byHash = await persistKvGet(targetTopicId ? `msg_hash:${targetTopicId}:${contentHash}` : `msg_hash:${contentHash}`);
+        if (byHash) PROCESSED_MESSAGES_DB.set(hashKey, byHash);
       }
 
       let byMsg = PROCESSED_MESSAGES_DB.get(compositeKey);
       if (!byMsg && srcChannel && srcMsgId) {
-        byMsg = await persistKvGet(`msg_id:${srcChannel}:${srcMsgId}`);
+        byMsg = await persistKvGet(targetTopicId ? `msg_id:${srcChannel}:${srcMsgId}:${targetTopicId}` : `msg_id:${srcChannel}:${srcMsgId}`);
         if (byMsg) PROCESSED_MESSAGES_DB.set(compositeKey, byMsg);
       }
 
@@ -150,13 +152,16 @@ export async function handleDbTool(
         failure_reason: args.failure_reason || null,
         updated_at: new Date().toISOString(),
       };
+      const tTopic = args.target_topic_id ? String(args.target_topic_id) : "";
       if (contentHash) {
-        PROCESSED_MESSAGES_DB.set(contentHash, record);
-        await persistKvSet(`msg_hash:${contentHash}`, record);
+        const hashKey = tTopic ? `${tTopic}:${contentHash}` : contentHash;
+        PROCESSED_MESSAGES_DB.set(hashKey, record);
+        await persistKvSet(tTopic ? `msg_hash:${tTopic}:${contentHash}` : `msg_hash:${contentHash}`, record);
       }
       if (srcChannel && srcMsgId) {
-        PROCESSED_MESSAGES_DB.set(`${srcChannel}:${srcMsgId}`, record);
-        await persistKvSet(`msg_id:${srcChannel}:${srcMsgId}`, record);
+        const msgKey = tTopic ? `${srcChannel}:${srcMsgId}:${tTopic}` : `${srcChannel}:${srcMsgId}`;
+        PROCESSED_MESSAGES_DB.set(msgKey, record);
+        await persistKvSet(tTopic ? `msg_id:${srcChannel}:${srcMsgId}:${tTopic}` : `msg_id:${srcChannel}:${srcMsgId}`, record);
       }
       return successResult({ status: "recorded", record });
     }
